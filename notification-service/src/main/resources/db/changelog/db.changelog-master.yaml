@@ -1,5 +1,7 @@
 databaseChangeLog:
-  - include:
+- include:
       file: db/changelog/changes/001-notifications.sql
-  - include:
+- include:
       file: db/changelog/changes/002-notifications-event-id-unique.sql
+- include:
+      file: db/changelog/changes/003-cancelled-orders.sql

@@ -46,9 +46,8 @@ class OrderEventsListenerUnitTest {
     }
 
     @Test
-    @DisplayName("UT onOrderEvent() when a mixed batch arrives should send confirmations for created and skip cancelled")
-    void onOrderEvent_whenMixedBatchArrives_shouldSendConfirmationsForCreatedAndSkipCancelled() {
-        // given
+    @DisplayName("UT onOrderEvent() when a mixed batch arrives should send confirmations for created and record cancelled")
+    void onOrderEvent_whenMixedBatchArrives_shouldSendConfirmationsForCreatedAndRecordCancelled() {
         OrderCreatedEvent created1 = new OrderCreatedEvent(7L, 42L, "jane.doe@example.com",
                 List.of(new OrderLine("sku-1", 1, BigDecimal.TEN)), BigDecimal.TEN, "EUR", NOW);
         OrderCancelledEvent cancelled = new OrderCancelledEvent(8L, 43L, null, NOW);
@@ -61,11 +60,10 @@ class OrderEventsListenerUnitTest {
                 message(EVENT_ID_3, created2)
         );
 
-        // when
         tested.onOrderEvent(batch);
 
-        // then
         verify(mailer).sendConfirmation(EVENT_ID_1, created1);
+        verify(mailer).recordCancellation(cancelled);
         verify(mailer).sendConfirmation(EVENT_ID_3, created2);
         verifyNoMoreInteractions(mailer);
         assertThat(inbox.consumedIds()).containsExactly(EVENT_ID_1, EVENT_ID_2, EVENT_ID_3);
@@ -74,7 +72,6 @@ class OrderEventsListenerUnitTest {
     @Test
     @DisplayName("UT onOrderEvent() when a record has an invalid event id header at index 2 should fail the batch at index 2")
     void onOrderEvent_whenEventIdIsNotUuidAtIndex2_shouldFailBatchAtIndex2() {
-        // given
         OrderCreatedEvent created1 = new OrderCreatedEvent(7L, 42L, "jane.doe@example.com",
                 List.of(new OrderLine("sku-1", 1, BigDecimal.TEN)), BigDecimal.TEN, "EUR", NOW);
         OrderCancelledEvent cancelled = new OrderCancelledEvent(8L, 43L, null, NOW);
@@ -86,20 +83,19 @@ class OrderEventsListenerUnitTest {
                 badId
         );
 
-        // when / then
         assertThatThrownBy(() -> tested.onOrderEvent(batch))
                 .isInstanceOf(BatchListenerFailedException.class)
                 .hasCauseInstanceOf(MalformedEventException.class)
                 .satisfies(ex -> assertThat(((BatchListenerFailedException) ex).getIndex()).isEqualTo(2));
 
         verify(mailer).sendConfirmation(EVENT_ID_1, created1);
+        verify(mailer).recordCancellation(cancelled);
         assertThat(inbox.consumedIds()).containsExactly(EVENT_ID_1, EVENT_ID_2);
     }
 
     @Test
     @DisplayName("UT onOrderEvent() when a record is missing an event id header at index 2 should fail the batch at index 2")
     void onOrderEvent_whenEventIdHeaderIsMissingAtIndex2_shouldFailBatchAtIndex2() {
-        // given
         OrderCreatedEvent created1 = new OrderCreatedEvent(7L, 42L, "jane.doe@example.com",
                 List.of(new OrderLine("sku-1", 1, BigDecimal.TEN)), BigDecimal.TEN, "EUR", NOW);
         OrderCancelledEvent cancelled = new OrderCancelledEvent(8L, 43L, null, NOW);
@@ -111,23 +107,21 @@ class OrderEventsListenerUnitTest {
                 missingId
         );
 
-        // when / then
         assertThatThrownBy(() -> tested.onOrderEvent(batch))
                 .isInstanceOf(BatchListenerFailedException.class)
                 .hasCauseInstanceOf(MalformedEventException.class)
                 .satisfies(ex -> assertThat(((BatchListenerFailedException) ex).getIndex()).isEqualTo(2));
 
         verify(mailer).sendConfirmation(EVENT_ID_1, created1);
+        verify(mailer).recordCancellation(cancelled);
         assertThat(inbox.consumedIds()).containsExactly(EVENT_ID_1, EVENT_ID_2);
     }
 
     @Test
     @DisplayName("UT onOrderEvent() when a record has an unknown payload should fail the batch with unsupported event cause")
     void onOrderEvent_whenPayloadIsUnknown_shouldFailBatchWithUnsupportedEventCause() {
-        // given
         Message<?> unknown = message(EVENT_ID_1, "something else");
 
-        // when / then
         assertThatThrownBy(() -> tested.onOrderEvent(List.of(unknown)))
                 .isInstanceOf(BatchListenerFailedException.class)
                 .hasCauseInstanceOf(UnsupportedEventException.class)
@@ -140,15 +134,12 @@ class OrderEventsListenerUnitTest {
     @Test
     @DisplayName("UT onOrderEvents() when batch arrives should delegate to onOrderEvent")
     void onOrderEvents_whenBatchArrives_shouldDelegateToOnOrderEvent() {
-        // given
         OrderCreatedEvent created = new OrderCreatedEvent(7L, 42L, "jane.doe@example.com",
                 List.of(new OrderLine("sku-1", 1, BigDecimal.TEN)), BigDecimal.TEN, "EUR", NOW);
         List<Message<?>> batch = List.of(message(EVENT_ID_1, created));
 
-        // when
         tested.onOrderEvents(batch);
 
-        // then
         verify(mailer).sendConfirmation(EVENT_ID_1, created);
         assertThat(inbox.consumedIds()).containsExactly(EVENT_ID_1);
     }

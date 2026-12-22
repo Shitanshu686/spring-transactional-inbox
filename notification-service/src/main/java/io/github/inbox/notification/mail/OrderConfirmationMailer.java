@@ -1,5 +1,6 @@
 package io.github.inbox.notification.mail;
 
+import io.github.inbox.contract.OrderCancelledEvent;
 import io.github.inbox.contract.OrderCreatedEvent;
 import io.github.inbox.contract.OrderLine;
 import io.micrometer.core.instrument.Timer;
@@ -9,18 +10,13 @@ import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.util.UUID;
 
 /**
  * Sends the confirmation of a placed order and records that it was sent.
- * <p>
- * The record is written after the mail server accepted the message: a mail that failed is not recorded, and a mail
- * that was sent stays sent even if the record then fails.
- * <p>
- * A repeated event is normally stopped by the inbox. One replayed after the inbox has forgotten its id (past
- * {@code oncebox.inbox.clean-up.ttl}) finds its record here and is not mailed again.
  */
 @Component
 public class OrderConfirmationMailer {
@@ -29,25 +25,41 @@ public class OrderConfirmationMailer {
 
     private final JavaMailSender mailSender;
     private final NotificationRepository notifications;
+    private final CancelledOrderRepository cancelledOrders;
     private final MailProperties properties;
     private final NotificationMetrics metrics;
     private final Clock clock;
 
     public OrderConfirmationMailer(JavaMailSender mailSender,
                                    NotificationRepository notifications,
+                                   CancelledOrderRepository cancelledOrders,
                                    MailProperties properties,
                                    NotificationMetrics metrics,
                                    Clock clock) {
         this.mailSender = mailSender;
         this.notifications = notifications;
+        this.cancelledOrders = cancelledOrders;
         this.properties = properties;
         this.metrics = metrics;
         this.clock = clock;
     }
 
+    @Transactional
+    public void recordCancellation(OrderCancelledEvent event) {
+        int inserted = cancelledOrders.insertIfAbsent(event.orderId(), clock.instant());
+        if (inserted == 0) {
+            log.info("Order {} was already recorded as cancelled, ignoring duplicate", event.orderId());
+        }
+    }
+
     public void sendConfirmation(UUID eventId, OrderCreatedEvent order) {
         if (notifications.existsByEventId(eventId)) {
             log.info("Confirmation of order {} was already sent for event {}, not sending it again",
+                    order.orderId(), eventId);
+            return;
+        }
+        if (cancelledOrders.existsById(order.orderId())) {
+            log.info("Order {} was cancelled before confirmation was sent, skipping email for event {}",
                     order.orderId(), eventId);
             return;
         }

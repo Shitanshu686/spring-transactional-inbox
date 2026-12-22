@@ -1,5 +1,6 @@
 package io.github.inbox.notification.mail;
 
+import io.github.inbox.contract.OrderCancelledEvent;
 import io.github.inbox.contract.OrderCreatedEvent;
 import io.github.inbox.contract.OrderLine;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -25,8 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -42,23 +43,25 @@ class OrderConfirmationMailerUnitTest {
     @Mock
     private NotificationRepository notifications;
 
+    @Mock
+    private CancelledOrderRepository cancelledOrders;
+
     private SimpleMeterRegistry meters;
     private OrderConfirmationMailer tested;
 
     @BeforeEach
     void setUp() {
         meters = new SimpleMeterRegistry();
-        tested = new OrderConfirmationMailer(mailSender, notifications, new MailProperties("orders@example.com"),
-                new NotificationMetrics(meters), Clock.fixed(NOW, ZoneOffset.UTC));
+        tested = new OrderConfirmationMailer(mailSender, notifications, cancelledOrders,
+                new MailProperties("orders@example.com"), new NotificationMetrics(meters),
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
     @DisplayName("UT sendConfirmation() when the mail is sent should address it to the customer and record it")
     void sendConfirmation_whenMailIsSent_shouldRecordNotification() {
-        // when
         tested.sendConfirmation(EVENT_ID, order());
 
-        // then
         ArgumentCaptor<SimpleMailMessage> mail = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender).send(mail.capture());
         assertThat(mail.getValue().getTo()).containsExactly("jane.doe@example.com");
@@ -74,12 +77,30 @@ class OrderConfirmationMailerUnitTest {
     }
 
     @Test
+    @DisplayName("UT sendConfirmation() when order was already cancelled should skip sending")
+    void sendConfirmation_whenOrderWasCancelledFirst_shouldSkipSending() {
+        when(cancelledOrders.existsById(7L)).thenReturn(true);
+
+        tested.sendConfirmation(EVENT_ID, order());
+
+        verifyNoInteractions(mailSender);
+        verify(notifications, never()).save(any());
+        assertThat(count(NotificationMetrics.NOTIFICATIONS_SENT)).isZero();
+    }
+
+    @Test
+    @DisplayName("UT recordCancellation() should insert order id idempotently")
+    void recordCancellation_shouldInsertOrderId() {
+        tested.recordCancellation(new OrderCancelledEvent(7L, 42L, "customer request", NOW));
+
+        verify(cancelledOrders).insertIfAbsent(7L, NOW);
+    }
+
+    @Test
     @DisplayName("UT sendConfirmation() when the mail server refuses should record nothing")
     void sendConfirmation_whenMailServerRefuses_shouldRecordNothing() {
-        // given
         doThrow(new MailSendException("connection refused")).when(mailSender).send(any(SimpleMailMessage.class));
 
-        // when / then
         assertThatThrownBy(() -> tested.sendConfirmation(EVENT_ID, order()))
                 .isInstanceOf(MailSendException.class);
         verify(notifications, never()).save(any());
@@ -90,13 +111,10 @@ class OrderConfirmationMailerUnitTest {
     @Test
     @DisplayName("UT sendConfirmation() when the event was already mailed should send nothing")
     void sendConfirmation_whenEventWasAlreadyMailed_shouldSendNothing() {
-        // given
         when(notifications.existsByEventId(EVENT_ID)).thenReturn(true);
 
-        // when
         tested.sendConfirmation(EVENT_ID, order());
 
-        // then
         verifyNoInteractions(mailSender);
         verify(notifications, never()).save(any());
         assertThat(count(NotificationMetrics.NOTIFICATIONS_SENT)).isZero();
@@ -105,10 +123,8 @@ class OrderConfirmationMailerUnitTest {
     @Test
     @DisplayName("UT sendConfirmation() when the mail is sent should time the send as sent")
     void sendConfirmation_whenMailIsSent_shouldTimeTheSendAsSent() {
-        // when
         tested.sendConfirmation(EVENT_ID, order());
 
-        // then
         assertThat(timings("sent")).isEqualTo(1);
         assertThat(timings("failed")).isZero();
     }
@@ -116,13 +132,10 @@ class OrderConfirmationMailerUnitTest {
     @Test
     @DisplayName("UT sendConfirmation() when the mail server refuses should time the send as failed")
     void sendConfirmation_whenMailServerRefuses_shouldTimeTheSendAsFailed() {
-        // given
         doThrow(new MailSendException("connection refused")).when(mailSender).send(any(SimpleMailMessage.class));
 
-        // when
         assertThatThrownBy(() -> tested.sendConfirmation(EVENT_ID, order())).isInstanceOf(MailSendException.class);
 
-        // then
         assertThat(timings("failed")).isEqualTo(1);
         assertThat(timings("sent")).isZero();
     }
@@ -130,13 +143,10 @@ class OrderConfirmationMailerUnitTest {
     @Test
     @DisplayName("UT sendConfirmation() when the event was already mailed should time nothing")
     void sendConfirmation_whenEventWasAlreadyMailed_shouldTimeNothing() {
-        // given
         when(notifications.existsByEventId(EVENT_ID)).thenReturn(true);
 
-        // when
         tested.sendConfirmation(EVENT_ID, order());
 
-        // then
         assertThat(timings("sent")).isZero();
         assertThat(timings("failed")).isZero();
     }
