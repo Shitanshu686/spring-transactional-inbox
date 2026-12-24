@@ -74,7 +74,7 @@ public class OrderEventsListener {
         inbox.consume(messages, OrderEventsListener::eventId, received -> handleAll(received, handledIds));
         for (Message<?> message : messages) {
             UUID id = eventId(message);
-            if (!handledIds.contains(id)) {
+            if (!handledIds.remove(id)) {
                 try (ConsumedEventLogContext ignored = ConsumedEventLogContext.open(message)) {
                     log.info(Markers.append(EVENT_ACTION, INBOX_EVENT_SKIPPED), "Event already consumed, skipped");
                 }
